@@ -8,7 +8,7 @@ Standard general-purpose compressors (`ZIP`, `Gzip`, `Zstd`) treat files as flat
 
 `3DBP` solves this through a five-stage structural pre-processing pipeline before entropy coding:
 
-1. **Automatic Stride & Header Detection:** Uses delimiter scanning (such as Y4M `FRAME\n` markers) and Fast Fourier Transform (FFT) autocorrelation on most-significant bits to discover the natural repeating layer width (`stride`) of unknown binary files.
+1. **Automatic Stride & Header Detection:** Uses delimiter scanning (such as Y4M `FRAME\n` markers) and Fast Fourier Transform (FFT) autocorrelation on most-significant bits (`>> 4`) to discover the natural repeating layer width (`stride`) of unknown binary files.
 2. **3D Volumetric Folding & Z-Axis Transposition:** Reshapes `64 MB` streaming chunks (`DEFAULT_CHUNK_SIZE = 64 * 1024 * 1024`) into aligned 3D stacks `(Layers, Slice_Bytes)` and transposes memory so the Z-axis (depth/time) becomes contiguous.
 3. **Inter-Layer XOR Delta Coding:** Computes bitwise `XOR` differences between consecutive stacked layers (`arr_2d[1:] ^= arr_2d[:-1]`), turning static regions and slow gradients across time or space into long runs of zeros.
 4. **8-Plane Bit Decomposition + Selective Alternating RLE:** Separates each byte into 8 independent bit-planes (MSB to LSB). On the top 4 structural planes (`bit_pos >= 4`), applies Alternating Bit-Run RLE (storing `start_bit` + Base-128 `varint` run lengths) whenever `num_runs * 2 < len(raw_packed)`, automatically falling back to raw packed bits on noisy lower planes.
@@ -73,16 +73,14 @@ python codec_3dbp.py decompress output.3dbp restored.y4m
 python chunk_bench.py east_deuteronilus_mensae_3d_v2_time.dat --mb 128
 ```
 
-### CLI Reference
+### CLI Reference (`compress`)
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--stride <bytes>` | Auto-detect | Repeating layer or frame byte width (bypasses FFT/header sniffing). |
-| `--codec <zstd\|zlib>` | `zstd` | Entropy coding backend (`zstd` uses multi-threading + LDM; `zlib` requires zero external dependencies). |
-| `--level <int>` | `6` | Compression effort level (`1–22` for `zstd`, `1–9` for `zlib`). |
-| `--chunk-mb <int>` | `64` | Streaming chunk window in megabytes; `64 MB` is tuned for ~2-second video scene alignment. |
-| `--header-bytes <int>` | Auto-detect | Fixed file header length in bytes to pass through uncompressed before 3D folding. |
-
+| `--stride <int>` | Auto-detect | Exact byte width per 2D layer or frame; runs delimiter & FFT detection if omitted. |
+| `--header <int>` | `0` | Header bytes to copy uncompressed before folding (auto-detected for `.y4m` when `--stride` is omitted). |
+| `--codec <zstd\|zlib>` | `zstd` *(or `zlib`)* | Entropy coding backend (`zstd` uses multi-threading + LDM; defaults to `zlib` if `zstandard` is not installed). |
+| `--level <int>` | `6` | Entropy compression level (`1–22` for `zstd`, `1–9` for `zlib`). |
 
 ## Architecture Trade-Offs & Lessons Learned
 

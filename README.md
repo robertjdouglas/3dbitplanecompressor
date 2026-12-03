@@ -73,6 +73,17 @@ python codec_3dbp.py decompress output.3dbp restored.y4m
 python chunk_bench.py east_deuteronilus_mensae_3d_v2_time.dat --mb 128
 ```
 
+### CLI Reference
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--stride <bytes>` | Auto-detect | Repeating layer or frame byte width (bypasses FFT/header sniffing). |
+| `--codec <zstd\|zlib>` | `zstd` | Entropy coding backend (`zstd` uses multi-threading + LDM; `zlib` requires zero external dependencies). |
+| `--level <int>` | `6` | Compression effort level (`1–22` for `zstd`, `1–9` for `zlib`). |
+| `--chunk-mb <int>` | `64` | Streaming chunk window in megabytes; `64 MB` is tuned for ~2-second video scene alignment. |
+| `--header-bytes <int>` | Auto-detect | Fixed file header length in bytes to pass through uncompressed before 3D folding. |
+
+
 ## Architecture Trade-Offs & Lessons Learned
 
 * **Temporal Window Sizing (`64 MB` vs `128 MB`):** Keeping the default streaming chunk size at `64 MB` (`48` frames at 720p24, or ~2.0 seconds of footage) beats `128 MB` (`97` frames) by **3.57 percentage points** (`77.06%` vs `73.49%`). Smaller temporal Z-stacks align naturally with scene cuts without mixing unrelated scenes across Z-planes, while also bounding peak RAM usage during 8-plane unpacking.

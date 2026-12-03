@@ -11,7 +11,7 @@ try:
 except ImportError:
     HAS_ZSTD = False
 
-DEFAULT_CHUNK_SIZE = 64 * 1024 * 1024  # 128 MB default streaming buffer
+DEFAULT_CHUNK_SIZE = 64 * 1024 * 1024  # 64 MB default streaming buffer
 
 
 def detect_optimal_stride(file_path, sample_bytes=16 * 1024 * 1024):

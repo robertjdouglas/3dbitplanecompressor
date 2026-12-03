@@ -15,14 +15,29 @@ Standard general-purpose compressors (`ZIP`, `Gzip`, `Zstd`) treat files as flat
 
 ## Real-World Benchmarks
 
-Tested on multi-gigabyte uncompressed datasets with 100% bit-for-bit lossless restoration:
+### Full-File Multi-Gigabyte Benchmarks
+Tested on uncompressed datasets with 100% bit-for-bit lossless restoration:
 
-| Dataset | Data Type | Original Size | Compressed Size | Space Saved | Reduction |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Blender *Sintel* Trailer (720p24)** | Raw `YUV420p` (`.y4m`) | 1.73 GB (`1,732,154,762 B`) | 396.3 MB (`396,348,256 B`) | **1.27 GB** | **77.1%** |
-| **NASA MRO SHARAD Mars 3D Volume** | Raw `IEEE754 float32` (`.dat`) | 24.38 GB (`26,173,440,000 B`) | 19.82 GB (`21,286,432,955 B`) | **4.55 GB** | **18.7%** |
+| Dataset | Data Type | Stride Geometry | Original Size | Compressed Size | Space Saved | Reduction |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Blender *Sintel* Trailer (720p24)** | Raw `YUV420p` (`.y4m`) | Auto-detected (`1,382,406 B`) | 1.73 GB (`1,732,154,762 B`) | 396.3 MB (`396,348,256 B`) | **1.27 GB** | **77.1%** |
+| **NASA MRO SHARAD Mars 3D Volume** | Raw `IEEE754 float32` (`.dat`) | Vertical Trace (`14,400 B`) | 24.38 GB (`26,173,440,000 B`) | 18.04 GB (`18,039,850,901 B`) | **8.13 GB** | **31.1%** |
+| **NASA MRO SHARAD Mars 3D Volume** | Raw `IEEE754 float32` (`.dat`) | 2D Cross-Section (`20,448,000 B`) | 24.38 GB (`26,173,440,000 B`) | 19.82 GB (`21,286,432,955 B`) | **4.55 GB** | **18.7%** |
 
-*Note: On the NASA Mars Reconnaissance Orbiter `east_deuteronilus_mensae_3d_v2_time.dat` dataset, `3DBP` operated with zero domain-specific floating-point parsers—relying purely on 2D slice alignment (`20,448,000` bytes/slice), Z-axis XOR, and bit-plane separation.*
+*Note: On the NASA Mars Reconnaissance Orbiter `east_deuteronilus_mensae_3d_v2_time.dat` dataset, `3DBP` operated with zero domain-specific floating-point parsers. Aligning along the vertical radar trace (`14,400` bytes) outperformed wide 2D cross-section slicing (`20.45 MB`) by over 12 percentage points because adjacent subsurface depth traces correlate far more tightly than slices kilometers apart.*
+
+### Stride Geometry & IEEE 754 Float32 Ablation Study (`chunk_bench.py`)
+To isolate how physical stride alignment and floating-point bit layouts affect compression, a controlled ablation benchmark was run on the first **128 MB (`134,217,728` bytes)** chunk of the NASA Mars radar volume at `zlib level=6`:
+
+| Method / Stride Geometry | Compressed Size | Space Saved | Reduction | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Standard `zlib` (level 6)** | `51,906,254 B` | 82.31 MB | **61.33%** | Collapses large `0x00000000` outer-swath padding blocks via LZ77 |
+| **32-Bit Float Split + Plane Shift** | `54,634,794 B` | 79.58 MB | **59.29%** | Top 16-bit (Exp+MSB) crushed by **74.9%** (`16.86 MB`); bottom 16-bit hits thermal noise floor (`37.77 MB`) |
+| **Byte-Shuffle (4B) + `zlib`** | `61,657,094 B` | 72.56 MB | **54.06%** | Groups whole exponent/mantissa bytes without bit-level scattering |
+| **`3DBP` Depth Sample (`--stride 4`)** | `67,428,365 B` | 66.79 MB | **49.76%** | Aligns single 32-bit float elements along the vertical trace |
+| **`3DBP` 4-Sample Window (`--stride 16`)** | `83,582,203 B` | 50.64 MB | **37.73%** | 4-float sliding depth alignment |
+| **`3DBP` Vertical Trace (`--stride 14400`)** | `83,748,465 B` | 50.47 MB | **37.60%** | Full 3,600-sample vertical radar column alignment |
+| **`3DBP` 2D Cross-Section (`--stride 20448000`)** | `109,613,264 B` | 24.60 MB | **18.33%** | Wide spatial cross-section alignment |
 
 ## Quick Start
 
@@ -37,9 +52,9 @@ Tested on multi-gigabyte uncompressed datasets with 100% bit-for-bit lossless re
 python codec_3dbp.py compress input.y4m output.3dbp
 ```
 
-**Specify exact slice stride (ideal for raw 3D scientific volumes):**
+**Specify exact trace or slice stride (ideal for raw 3D scientific volumes):**
 ```bash
-python codec_3dbp.py compress east_deuteronilus_mensae_3d_v2_time.dat mars.3dbp --stride 20448000 --level 3
+python codec_3dbp.py compress east_deuteronilus_mensae_3d_v2_time.dat mars_trace.3dbp --stride 14400 --level 3
 ```
 
 **Decompress back to exact original file:**
@@ -47,7 +62,13 @@ python codec_3dbp.py compress east_deuteronilus_mensae_3d_v2_time.dat mars.3dbp 
 python codec_3dbp.py decompress output.3dbp restored.y4m
 ```
 
+**Run the single-chunk stride & float32 ablation benchmark:**
+```bash
+python chunk_bench.py east_deuteronilus_mensae_3d_v2_time.dat --mb 128
+```
+
 ## Architecture Trade-Offs & Lessons Learned
 
+* **Integer/Pixel Grids vs. `IEEE 754 float32` Entropy Limits:** `3DBP` shines brightest on uncompressed integer and pixel volumes (`.y4m` video, bitmaps, voxel maps), where neighboring frames share nearly identical upper bit-planes across megabyte-wide strides that exceed `zlib`'s 32 KB sliding window (**77.1% reduction**). On 32-bit floating-point radar volumes, separating the top 16 bits (sign + exponent + MSB) achieves a **74.9% reduction** on structural reflection values, while the lower 16 bits hit the physical Shannon entropy floor of instrument thermal noise.
 * **Streaming Memory Bounds:** Unpacking 8 bit-planes across multi-gigabyte files in a single pass causes an 8x memory expansion. Processing in aligned chunks (`128 MB–256 MB`) keeps peak RAM usage flat regardless of whether the input file is 1 GB or 100 GB.
 * **Format-Agnostic vs. Domain-Specific Codecs:** Dedicated video codecs (`x264 --qp 0`, `FFV1`) achieve higher compression on video (~90% on CGI) by computing 2D spatial motion vectors. `3DBP` trades motion-vector search complexity for format universality—allowing it to compress non-video scientific volumes, telemetry logs, and raw binary arrays that video encoders cannot open.
